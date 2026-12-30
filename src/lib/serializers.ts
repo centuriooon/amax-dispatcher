@@ -12,6 +12,7 @@ export function serviceDto(service: Service & { provider?: Provider }) {
     maxUnits: service.maxUnits,
     supportsCustomLines: service.supportsCustomLines,
     supportsRefill: service.supportsRefill,
+    maxConcurrentOrders: service.maxConcurrentOrders,
   };
 }
 

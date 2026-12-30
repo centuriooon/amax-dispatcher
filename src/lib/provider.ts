@@ -122,7 +122,8 @@ export async function checkProviderStatus(provider: Provider, externalOrderId: s
   }
   const status = String(data.status).toLowerCase();
   const statuses: Record<string, ProviderStatus> = {
-    completed: "Completed", "in progress": "In progress", pending: "Pending",
+    completed: "Completed", "in progress": "In progress", processing: "In progress",
+    in_progress: "In progress", "in-progress": "In progress", pending: "Pending",
     partial: "Partial", canceled: "Canceled", cancelled: "Canceled",
   };
   if (!statuses[status]) throw new ProviderError(`Unknown provider status: ${String(data.status)}`, data);

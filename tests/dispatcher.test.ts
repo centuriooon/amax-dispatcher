@@ -33,7 +33,8 @@ import { runWorkerTick } from "@/worker/dispatcher";
 const provider = { id: "provider-1", name: "MTP", apiUrl: "https://provider.example/api/v2", apiKey: "secret-key" };
 const service = {
   id: "service-1", providerId: provider.id, externalServiceId: 456,
-  minUnits: 10, maxUnits: 100, supportsCustomLines: false, supportsRefill: false, provider,
+  minUnits: 10, maxUnits: 100, supportsCustomLines: false, supportsRefill: false,
+  maxConcurrentOrders: 1, provider,
 };
 const pendingBatch = {
   id: "batch-1", sequenceNumber: 1, scheduledFor: new Date(Date.now() - 60_000),
@@ -60,6 +61,7 @@ beforeEach(() => {
   mocked.tx.scheduledBatch.findFirst.mockResolvedValue(null);
   mocked.tx.scheduledBatch.update.mockResolvedValue({});
   mocked.tx.campaign.update.mockResolvedValue({});
+  mocked.tx.scheduledBatch.count.mockResolvedValue(0);
 });
 
 describe("dispatcher tick", () => {
@@ -94,6 +96,39 @@ describe("dispatcher tick", () => {
     });
     expect(mocked.tx.campaign.update).toHaveBeenCalledWith({
       where: { id: campaign.id }, data: { status: CampaignStatus.error },
+    });
+  });
+
+  it("blocks the next due batch while the service in-flight limit is reached", async () => {
+    mocked.tx.campaign.findUnique.mockResolvedValue({
+      ...campaign,
+      batches: [
+        { ...pendingBatch, id: "batch-1", sequenceNumber: 1, status: BatchStatus.in_progress },
+        { ...pendingBatch, id: "batch-2", sequenceNumber: 2 },
+      ],
+    });
+    mocked.tx.scheduledBatch.count.mockResolvedValue(1);
+    const result = await runWorkerTick();
+    expect(result).toMatchObject({ ran: true, dispatched: 0, errors: [] });
+    expect(mocked.createProviderOrder).not.toHaveBeenCalled();
+  });
+
+  it("submits a later due batch while an earlier order is in flight when capacity allows", async () => {
+    mocked.tx.campaign.findUnique.mockResolvedValue({
+      ...campaign,
+      service: { ...service, maxConcurrentOrders: 2 },
+      batches: [
+        { ...pendingBatch, id: "batch-1", sequenceNumber: 1, status: BatchStatus.in_progress },
+        { ...pendingBatch, id: "batch-2", sequenceNumber: 2, scheduledFor: new Date(Date.now() - 30_000) },
+      ],
+    });
+    mocked.tx.scheduledBatch.count.mockResolvedValue(1);
+    mocked.createProviderOrder.mockResolvedValue({ orderId: "556", rawResponse: { order: 556 } });
+    const result = await runWorkerTick();
+    expect(result).toMatchObject({ ran: true, dispatched: 1, errors: [] });
+    expect(mocked.tx.scheduledBatch.update).toHaveBeenCalledWith({
+      where: { id: "batch-2" },
+      data: expect.objectContaining({ status: BatchStatus.submitted, externalOrderId: "556" }),
     });
   });
 

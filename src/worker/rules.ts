@@ -11,8 +11,14 @@ export function nextActionableBatch<T extends WorkerBatchState>(batches: T[]) {
     batch.status !== BatchStatus.completed && batch.status !== BatchStatus.canceled);
 }
 
+/** First pending batch (in sequence order) whose scheduled time has arrived. */
+export function nextDuePendingBatch<T extends WorkerBatchState>(batches: T[], now: Date) {
+  return [...batches].sort((a, b) => a.sequenceNumber - b.sequenceNumber).find((batch) =>
+    batch.status === BatchStatus.pending && batch.scheduledFor <= now);
+}
+
 export function canDispatchBatch(batch: WorkerBatchState | undefined, campaignStatus: CampaignStatus,
-  now: Date, hasCollision: boolean) {
+  now: Date, inFlight: number, maxConcurrentOrders: number) {
   return Boolean(batch && campaignStatus === CampaignStatus.active && batch.status === BatchStatus.pending &&
-    batch.scheduledFor <= now && !hasCollision);
+    batch.scheduledFor <= now && inFlight < Math.max(1, maxConcurrentOrders));
 }

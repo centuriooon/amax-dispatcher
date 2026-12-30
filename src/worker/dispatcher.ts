@@ -1,7 +1,7 @@
 import { BatchStatus, CampaignStatus, Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { checkProviderStatus, createProviderOrder, ProviderError } from "@/lib/provider";
-import { canDispatchBatch, nextActionableBatch } from "@/worker/rules";
+import { canDispatchBatch, nextActionableBatch, nextDuePendingBatch } from "@/worker/rules";
 
 function json(value: unknown): Prisma.InputJsonValue {
   try {
@@ -106,24 +106,28 @@ async function dispatchCampaign(campaignId: string): Promise<{ dispatched: boole
       await tx.campaign.update({ where: { id: campaign.id }, data: { status: CampaignStatus.error } });
       return;
     }
-    if (!canDispatchBatch(next, campaign.status, new Date(), false)) return;
-    const collision = await tx.scheduledBatch.findFirst({
+    const now = new Date();
+    // Later batches may be submitted while earlier orders are still processing, up to
+    // the service's in-flight limit. The limit is scoped to service + target so two
+    // campaigns for the same link cannot exceed it either.
+    const due = nextDuePendingBatch(campaign.batches, now);
+    if (!due) return;
+    const inFlight = await tx.scheduledBatch.count({
       where: {
         status: { in: [BatchStatus.submitted, BatchStatus.in_progress] },
         campaign: { serviceId: campaign.serviceId, targetUrl: campaign.targetUrl },
       },
-      select: { id: true },
     });
-    if (!canDispatchBatch(next, campaign.status, new Date(), Boolean(collision))) return;
+    if (!canDispatchBatch(due, campaign.status, now, inFlight, campaign.service.maxConcurrentOrders)) return;
     const sentAt = new Date();
     try {
       const result = await createProviderOrder(campaign.service.provider, campaign.service, {
         targetUrl: campaign.targetUrl,
-        plannedUnits: next.plannedUnits,
-        customPayloadLines: next.customPayloadLines,
+        plannedUnits: due.plannedUnits,
+        customPayloadLines: due.customPayloadLines,
       });
       await tx.scheduledBatch.update({
-        where: { id: next.id },
+        where: { id: due.id },
         data: {
           status: BatchStatus.submitted, externalOrderId: result.orderId,
           actualSentAt: sentAt, rawResponse: json(result.rawResponse), lastError: null,
@@ -134,7 +138,7 @@ async function dispatchCampaign(campaignId: string): Promise<{ dispatched: boole
       const providerError = error instanceof ProviderError ? error : null;
       const message = providerError?.message ?? "Order submission failed. Review before retrying.";
       await tx.scheduledBatch.update({
-        where: { id: next.id },
+        where: { id: due.id },
         data: {
           status: BatchStatus.failed, actualSentAt: sentAt,
           rawResponse: json(providerError?.rawResponse ?? { error: message }),
@@ -142,7 +146,7 @@ async function dispatchCampaign(campaignId: string): Promise<{ dispatched: boole
         },
       });
       await tx.campaign.update({ where: { id: campaign.id }, data: { status: CampaignStatus.error } });
-      outcome.error = `Batch #${next.sequenceNumber} (${campaign.name}) submission failed: ${message}`;
+      outcome.error = `Batch #${due.sequenceNumber} (${campaign.name}) submission failed: ${message}`;
     }
   }, { maxWait: 10_000, timeout: 30_000 });
   return outcome;

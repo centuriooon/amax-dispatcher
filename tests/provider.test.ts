@@ -9,7 +9,7 @@ const provider: Provider = {
 const service: Service = {
   id: "service-1", providerId: provider.id, category: "Type_1", friendlyName: "Custom text",
   externalServiceId: 456, minUnits: 1, maxUnits: 1000, supportsCustomLines: true, supportsRefill: true,
-  createdAt: new Date(), updatedAt: new Date(),
+  maxConcurrentOrders: 1, createdAt: new Date(), updatedAt: new Date(),
 };
 function mockResponse(body: unknown, status = 200) {
   const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(body), {
@@ -52,6 +52,15 @@ describe("provider adapter", () => {
     fetchMock = mockResponse({ balance: "42.50", currency: "USD" });
     expect(await checkProviderBalance(provider)).toEqual({ balance: "42.50", currency: "USD" });
     expect(formBody(fetchMock)).toEqual({ action: "balance", key: provider.apiKey });
+  });
+
+  it("treats Processing and its variants as In progress", async () => {
+    for (const status of ["Processing", "processing", "In_Progress", "in-progress"]) {
+      mockResponse({ status });
+      const result = await checkProviderStatus(provider, "12345");
+      expect(result.status).toBe("In progress");
+      expect(result.rawResponse).toEqual({ status });
+    }
   });
 
   it("creates refills and polls refill status with form-encoded payloads", async () => {

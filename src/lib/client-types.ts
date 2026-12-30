@@ -1,7 +1,7 @@
 export type ServiceDto = {
   id: string; providerId: string; providerName?: string; category: string;
   friendlyName: string; externalServiceId: number; minUnits: number; maxUnits: number;
-  supportsCustomLines: boolean; supportsRefill: boolean;
+  supportsCustomLines: boolean; supportsRefill: boolean; maxConcurrentOrders: number;
 };
 export type ProviderDto = {
   id: string; name: string; apiUrl: string; maskedApiKey: string;

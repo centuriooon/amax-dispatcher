@@ -7,6 +7,21 @@ import { BatchDto } from "@/lib/client-types";
 import { formatDateTime, formatNumber, getErrorMessage } from "@/lib/utils";
 import { Spinner, StatusBadge, Toast } from "@/components/ui";
 
+function providerRawStatus(batch: BatchDto) {
+  const response = batch.rawResponse;
+  if (response && typeof response === "object" && "status" in response) {
+    const value = (response as { status?: unknown }).status;
+    if (typeof value === "string" && value.trim()) return value;
+  }
+  return null;
+}
+
+function ProviderStatusNote({ batch }: { batch: BatchDto }) {
+  const status = providerRawStatus(batch);
+  if (!status || batch.lastError || !["submitted", "in_progress"].includes(batch.status)) return null;
+  return <p className="mt-1.5 text-[10px] text-slate-500">Provider says: {status}</p>;
+}
+
 export function BatchTable({ campaignId, supportsRefill = false }: {
   campaignId: string; supportsRefill?: boolean;
 }) {
@@ -77,7 +92,7 @@ export function BatchTable({ campaignId, supportsRefill = false }: {
               {batch.externalRefillId ? "Check refill" : supportsRefill ? "Refill" : "Trigger refill"}
             </button>
           </div> : <span className="text-slate-600">—</span>}</td>
-        <td className="table-cell"><StatusBadge status={batch.status} />{batch.lastError && <p className="mt-2 max-w-48 text-[10px] leading-4 text-rose-300">{batch.lastError}</p>}</td>
+        <td className="table-cell"><StatusBadge status={batch.status} /><ProviderStatusNote batch={batch} />{batch.lastError && <p className="mt-2 max-w-48 text-[10px] leading-4 text-rose-300">{batch.lastError}</p>}</td>
         <td className="table-cell">{batch.rawResponse ? <details><summary className="cursor-pointer text-slate-500">View JSON</summary>
           <pre className="mt-2 max-w-72 overflow-auto whitespace-pre-wrap rounded-lg bg-black/30 p-2 text-[10px] text-slate-400">{JSON.stringify(batch.rawResponse, null, 2)}</pre></details> : "—"}</td>
       </tr>)}</tbody>
