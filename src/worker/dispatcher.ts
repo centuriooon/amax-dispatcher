@@ -92,7 +92,9 @@ async function dispatchCampaign(campaignId: string): Promise<{ dispatched: boole
   const lockKey = `${initial.serviceId}:${initial.targetUrl}`;
   const outcome: { dispatched: boolean; error?: string } = { dispatched: false };
   await prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+    // pg_advisory_xact_lock returns void, which $queryRaw cannot deserialize, so the
+    // lock is taken with $executeRaw (it only reports the affected row count).
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
     const campaign = await tx.campaign.findUnique({
       where: { id: campaignId },
       include: { service: { include: { provider: true } }, batches: { orderBy: { sequenceNumber: "asc" } } },
@@ -176,9 +178,14 @@ export async function runWorkerTick(): Promise<WorkerTickResult> {
       select: { id: true }, orderBy: { createdAt: "asc" },
     });
     for (const campaign of campaigns) {
-      const outcome = await dispatchCampaign(campaign.id);
-      if (outcome.dispatched) dispatched += 1;
-      if (outcome.error) errors.push(outcome.error);
+      try {
+        const outcome = await dispatchCampaign(campaign.id);
+        if (outcome.dispatched) dispatched += 1;
+        if (outcome.error) errors.push(outcome.error);
+      } catch (error) {
+        // One failing campaign must not block dispatch for the rest of the queue.
+        errors.push(`Campaign ${campaign.id} dispatch failed: ${error instanceof Error ? error.message : "Unknown error"}`);
+      }
     }
   } catch (error) {
     errors.push(error instanceof Error ? error.message : "Unknown dispatcher error.");
