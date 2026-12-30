@@ -6,14 +6,16 @@ export type PreparedCampaign = Awaited<ReturnType<typeof prepareCampaign>>;
 
 export function createPreparedCampaign(input: PreparedCampaign, client: Prisma.TransactionClient | typeof prisma = prisma) {
   const { batches, ...campaign } = input;
+  const now = new Date();
   return client.campaign.create({
     data: {
       ...campaign,
       status: "active",
       batches: {
-        create: batches.map((batch) => ({
+        create: batches.map((batch, index) => ({
           sequenceNumber: batch.sequenceNumber,
-          scheduledFor: batch.scheduledFor,
+          // Batch #1 is due immediately so the very next worker tick dispatches it.
+          scheduledFor: index === 0 ? now : batch.scheduledFor,
           plannedUnits: batch.plannedUnits,
           customPayloadLines: batch.customPayloadLines,
         })),

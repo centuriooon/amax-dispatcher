@@ -46,6 +46,6 @@ export function CampaignCard({ campaign, onUpdated }: {
           {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}{expanded ? "Hide" : "View"} batches</button>
       </div>
     </div>
-    {expanded && <div className="border-t border-white/[0.07] p-4 sm:p-5"><BatchTable campaignId={campaign.id} /></div>}
+    {expanded && <div className="border-t border-white/[0.07] p-4 sm:p-5"><BatchTable campaignId={campaign.id} supportsRefill={campaign.service.supportsRefill} /></div>}
   </article>;
 }

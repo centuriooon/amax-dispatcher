@@ -34,6 +34,15 @@ describe("schedule generator", () => {
     expectValid(batches, request);
   });
 
+  it("schedules batch #1 at the schedule start even with maximum jitter", () => {
+    for (const curveType of [CurveType.linear, CurveType.front_loaded]) {
+      const request = input({ curveType, jitterPercent: 100 });
+      const batches = generateSchedule(request);
+      expect(batches[0].scheduledFor).toEqual(startAt);
+      expectValid(batches, request);
+    }
+  });
+
   it("is deterministic for the same seed and start time", () => {
     const request = input({ curveType: CurveType.front_loaded });
     expect(generateSchedule(request)).toEqual(generateSchedule(request));

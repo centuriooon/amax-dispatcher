@@ -11,6 +11,7 @@ export function serviceDto(service: Service & { provider?: Provider }) {
     minUnits: service.minUnits,
     maxUnits: service.maxUnits,
     supportsCustomLines: service.supportsCustomLines,
+    supportsRefill: service.supportsRefill,
   };
 }
 
@@ -21,6 +22,8 @@ export function batchDto(batch: ScheduledBatch, includeLines = false) {
     scheduledFor: batch.scheduledFor.toISOString(),
     plannedUnits: batch.plannedUnits,
     externalOrderId: batch.externalOrderId,
+    externalRefillId: batch.externalRefillId,
+    refillStatus: batch.refillStatus,
     status: batch.status,
     rawResponse: batch.rawResponse,
     actualSentAt: batch.actualSentAt?.toISOString() ?? null,

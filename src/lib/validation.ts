@@ -23,6 +23,7 @@ export const serviceSchema = z.object({
   minUnits: z.coerce.number().int().positive(),
   maxUnits: z.coerce.number().int().positive(),
   supportsCustomLines: z.boolean().default(false),
+  supportsRefill: z.boolean().default(false),
 }).refine((value) => value.maxUnits >= value.minUnits, {
   message: "Maximum units must be greater than or equal to minimum units.",
   path: ["maxUnits"],

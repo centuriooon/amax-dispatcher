@@ -56,6 +56,14 @@ Open `http://localhost:3000`. The dispatcher starts through `src/instrumentation
 
 The worker polls outstanding provider orders before considering new submissions. A pending batch cannot be submitted until previous orders are `Completed`. The collision scope includes every campaign with the same target URL and service, preventing duplicate campaigns from creating overlapping provider orders.
 
+The dispatcher starts through `src/instrumentation.ts` and runs every 30 seconds (plus an initial tick ~1.5 seconds after boot). Every startup and tick writes a heartbeat to stdout (`[amax-dispatcher] ... tick(interval) polled=… dispatched=… errors=…`), which Railway surfaces in the deploy logs. Operators can also force an immediate tick from the Campaigns page with **Run Dispatcher Now**, which calls the session-protected `POST /api/dispatcher/tick` endpoint and displays the polled/dispatched counts plus any provider errors in the UI.
+
+Batch #1 of a new campaign is scheduled for the creation time (`now`) rather than the first interval delay, so the very next worker tick submits it. Provider requests use the standard PerfectPanel `/api/v2` form-encoded parameters (`key`, `action`, `service`, `link`, `quantity`, optional `comments`); HTTP failures, API `error` messages, and non-JSON responses are stored on `ScheduledBatch.rawResponse` (including `httpStatus`) and summarised in `lastError`.
+
+### Refills
+
+Services marked **Supports Refill** expose a Refill button on completed batches in the batch log. `POST /api/batches/[id]/refill` calls the provider with `action=refill` (`order=<externalOrderId>`, returning a `refill` ID) or `action=refill_status` (`refill=<externalRefillId>`) when a refill already exists. The returned ID is stored on `ScheduledBatch.externalRefillId` and the latest provider status on `ScheduledBatch.refillStatus`.
+
 Pause blocks new submissions but continues status polling. Cancel marks pending local batches canceled; it cannot cancel an order already accepted by the provider. `completed_units` increases only after a provider reports `Completed`.
 
 A failed submission moves the batch and campaign to `failed` / `error` and stops subsequent batches. Network timeouts are not blindly retried because the provider might have accepted the order despite the missing response. Inspect the provider dashboard and raw log before creating a replacement campaign. Transient status-poll failures retain the outstanding order and retry on later ticks.

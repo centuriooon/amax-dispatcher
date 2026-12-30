@@ -52,6 +52,6 @@ export function CampaignDetail({ id }: { id: string }) {
     <section className="panel mb-6 p-5 sm:p-6"><h2 className="mb-1 text-sm font-medium text-white">Delivery curve</h2>
       <p className="mb-4 text-xs text-slate-500">Exact planned batches and cumulative units across the campaign timeline.</p>
       <ScheduleChart batches={campaign.batches ?? []} /></section>
-    <BatchTable campaignId={campaign.id} />
+    <BatchTable campaignId={campaign.id} supportsRefill={campaign.service.supportsRefill} />
   </>;
 }

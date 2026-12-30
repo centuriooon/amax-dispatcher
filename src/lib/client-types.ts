@@ -1,7 +1,7 @@
 export type ServiceDto = {
   id: string; providerId: string; providerName?: string; category: string;
   friendlyName: string; externalServiceId: number; minUnits: number; maxUnits: number;
-  supportsCustomLines: boolean;
+  supportsCustomLines: boolean; supportsRefill: boolean;
 };
 export type ProviderDto = {
   id: string; name: string; apiUrl: string; maskedApiKey: string;
@@ -9,9 +9,14 @@ export type ProviderDto = {
 };
 export type BatchDto = {
   id: string; sequenceNumber: number; scheduledFor: string; plannedUnits: number;
-  externalOrderId: string | null; status: string; rawResponse: unknown;
+  externalOrderId: string | null; externalRefillId: string | null; refillStatus: string | null;
+  status: string; rawResponse: unknown;
   actualSentAt: string | null; lastError: string | null; customPayloadLines?: string[];
   phase?: number;
+};
+export type WorkerTickResult = {
+  ran: boolean; startedAt: string; durationMs: number;
+  polled: number; dispatched: number; errors: string[];
 };
 export type CampaignDto = {
   id: string; name: string; targetUrl: string; serviceId: string; service: ServiceDto;

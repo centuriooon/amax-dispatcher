@@ -147,6 +147,8 @@ function constrainedTimes(ideals: number[], start: number, end: number, gap: num
   jitterLimit: number, random: () => number) {
   let times = ideals.map((ideal) => ideal + (random() * 2 - 1) * jitterLimit);
   times = times.map((time) => Math.max(start, Math.min(end, time)));
+  // Batch #1 is always scheduled at the schedule start so it can dispatch on the next worker tick.
+  if (times.length) times[0] = start;
   for (let index = 1; index < times.length; index += 1) {
     times[index] = Math.max(times[index], times[index - 1] + gap);
   }

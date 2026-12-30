@@ -41,6 +41,7 @@ async function pollOutstanding() {
     include: { campaign: { include: { service: { include: { provider: true } } } } },
     orderBy: [{ campaignId: "asc" }, { sequenceNumber: "asc" }],
   });
+  const errors: string[] = [];
   for (const batch of batches) {
     const provider = batch.campaign.service.provider;
     try {
@@ -69,23 +70,27 @@ async function pollOutstanding() {
       }
     } catch (error) {
       const providerError = error instanceof ProviderError ? error : null;
+      const message = providerError?.message ?? "Status polling failed. The worker will retry.";
+      errors.push(`Batch #${batch.sequenceNumber} status poll failed: ${message}`);
       await prisma.scheduledBatch.updateMany({
         where: { id: batch.id, status: { in: [BatchStatus.submitted, BatchStatus.in_progress] } },
         data: {
           rawResponse: json(providerError?.rawResponse ?? { error: "Status polling failed" }),
-          lastError: providerError?.message ?? "Status polling failed. The worker will retry.",
+          lastError: message,
         },
       });
     }
   }
+  return { polled: batches.length, errors };
 }
 
 // Dispatch holds a target/service-scoped PostgreSQL lock through submission. Competing
 // workers therefore observe the new in-flight order before making their own decision.
-async function dispatchCampaign(campaignId: string) {
+async function dispatchCampaign(campaignId: string): Promise<{ dispatched: boolean; error?: string }> {
   const initial = await prisma.campaign.findUnique({ where: { id: campaignId } });
-  if (!initial) return;
+  if (!initial) return { dispatched: false };
   const lockKey = `${initial.serviceId}:${initial.targetUrl}`;
+  const outcome: { dispatched: boolean; error?: string } = { dispatched: false };
   await prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
     const campaign = await tx.campaign.findUnique({
@@ -122,35 +127,70 @@ async function dispatchCampaign(campaignId: string) {
           actualSentAt: sentAt, rawResponse: json(result.rawResponse), lastError: null,
         },
       });
+      outcome.dispatched = true;
     } catch (error) {
       const providerError = error instanceof ProviderError ? error : null;
+      const message = providerError?.message ?? "Order submission failed. Review before retrying.";
       await tx.scheduledBatch.update({
         where: { id: next.id },
         data: {
           status: BatchStatus.failed, actualSentAt: sentAt,
-          rawResponse: json(providerError?.rawResponse ?? { error: "Order submission failed" }),
-          lastError: providerError?.message ?? "Order submission failed. Review before retrying.",
+          rawResponse: json(providerError?.rawResponse ?? { error: message }),
+          lastError: message,
         },
       });
       await tx.campaign.update({ where: { id: campaign.id }, data: { status: CampaignStatus.error } });
+      outcome.error = `Batch #${next.sequenceNumber} (${campaign.name}) submission failed: ${message}`;
     }
   }, { maxWait: 10_000, timeout: 30_000 });
+  return outcome;
+}
+
+export interface WorkerTickResult {
+  ran: boolean;
+  startedAt: string;
+  durationMs: number;
+  polled: number;
+  dispatched: number;
+  errors: string[];
 }
 
 let running = false;
-export async function runWorkerTick() {
-  if (running) return;
+export async function runWorkerTick(): Promise<WorkerTickResult> {
+  const startedAt = new Date();
+  if (running) {
+    return { ran: false, startedAt: startedAt.toISOString(), durationMs: 0, polled: 0, dispatched: 0, errors: [] };
+  }
   running = true;
+  const errors: string[] = [];
+  let polled = 0;
+  let dispatched = 0;
   try {
-    await pollOutstanding();
+    const polling = await pollOutstanding();
+    polled = polling.polled;
+    errors.push(...polling.errors);
     const campaigns = await prisma.campaign.findMany({
       where: { status: CampaignStatus.active, batches: { some: {
         status: BatchStatus.pending, scheduledFor: { lte: new Date() },
       } } },
       select: { id: true }, orderBy: { createdAt: "asc" },
     });
-    for (const campaign of campaigns) await dispatchCampaign(campaign.id);
+    for (const campaign of campaigns) {
+      const outcome = await dispatchCampaign(campaign.id);
+      if (outcome.dispatched) dispatched += 1;
+      if (outcome.error) errors.push(outcome.error);
+    }
+  } catch (error) {
+    errors.push(error instanceof Error ? error.message : "Unknown dispatcher error.");
   } finally {
     running = false;
   }
+  return {
+    ran: true,
+    startedAt: startedAt.toISOString(),
+    durationMs: Date.now() - startedAt.getTime(),
+    polled,
+    dispatched,
+    errors,
+  };
 }
