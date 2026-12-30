@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { SESSION_COOKIE, verifySessionToken } from "@/lib/session";
 import { SchedulingError } from "@/lib/scheduler";
+import { hasValidRequestOrigin } from "@/lib/origin";
 
 export class ApiError extends Error {
   constructor(message: string, public status = 400) {
@@ -17,8 +18,7 @@ export async function requireApiAuth() {
 
 function checkOrigin(request: NextRequest) {
   if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return;
-  const origin = request.headers.get("origin");
-  if (origin && origin !== new URL(request.url).origin) {
+  if (!hasValidRequestOrigin(request.url, request.headers)) {
     throw new ApiError("Cross-origin request rejected.", 403);
   }
 }
