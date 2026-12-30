@@ -1,0 +1,24 @@
+import { Prisma } from "@prisma/client";
+import { prepareCampaign } from "@/lib/preview";
+import { prisma } from "@/lib/prisma";
+
+export type PreparedCampaign = Awaited<ReturnType<typeof prepareCampaign>>;
+
+export function createPreparedCampaign(input: PreparedCampaign, client: Prisma.TransactionClient | typeof prisma = prisma) {
+  const { batches, ...campaign } = input;
+  return client.campaign.create({
+    data: {
+      ...campaign,
+      status: "active",
+      batches: {
+        create: batches.map((batch) => ({
+          sequenceNumber: batch.sequenceNumber,
+          scheduledFor: batch.scheduledFor,
+          plannedUnits: batch.plannedUnits,
+          customPayloadLines: batch.customPayloadLines,
+        })),
+      },
+    },
+    include: { service: { include: { provider: true } } },
+  });
+}
