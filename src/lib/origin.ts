@@ -15,7 +15,11 @@ function normalizeHost(value: string) {
  * validation is intentional; Sec-Fetch-Site supplies an additional cross-site guard.
  */
 export function hasValidRequestOrigin(requestUrl: string, headers: HeaderReader) {
-  if (headers.get("sec-fetch-site")?.toLowerCase() === "cross-site") return false;
+  const fetchSite = headers.get("sec-fetch-site")?.toLowerCase();
+  if (fetchSite === "cross-site") return false;
+  // Browsers forbid scripts from setting this header. Trust its same-origin
+  // assertion even if a proxy replaces every host header with an internal name.
+  if (fetchSite === "same-origin") return true;
   const origin = headers.get("origin");
   if (!origin) return true;
 

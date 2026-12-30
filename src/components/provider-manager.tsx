@@ -54,7 +54,10 @@ export function ProviderManager({ providers, reload }: { providers: ProviderDto[
         <div><label className="label">API URL</label><input className="input" type="url" placeholder="https://provider.example/api/v2" value={form.apiUrl}
           onChange={(event) => setForm({ ...form, apiUrl: event.target.value })} /></div>
         <div><label className="label">API key {editing !== "new" && <span className="text-slate-600">(blank keeps current)</span>}</label>
-          <input className="input" type="password" autoComplete="off" placeholder={editing === "new" ? "Server-side storage only" : "••••••••"} value={form.apiKey}
+          <input className="input" type="password" name="provider-api-key" autoComplete="new-password"
+            data-1p-ignore="true" data-lpignore="true" data-bwignore="true" data-form-type="other"
+            autoCapitalize="none" autoCorrect="off" spellCheck={false}
+            placeholder={editing === "new" ? "Server-side storage only" : "••••••••"} value={form.apiKey}
             onChange={(event) => setForm({ ...form, apiKey: event.target.value })} /></div>
       </div><div className="mt-5 flex gap-3"><button className="btn-primary" onClick={save}
         disabled={busy === "save" || !form.name || !form.apiUrl || (editing === "new" && !form.apiKey)}>{busy === "save" && <Spinner />}Save provider</button>

@@ -29,6 +29,15 @@ describe("proxy-aware request origin validation", () => {
     }))).toBe(true);
   });
 
+  it("trusts a browser same-origin assertion when proxy host metadata is inconsistent", () => {
+    expect(hasValidRequestOrigin(railwayUrl, headers({
+      origin: publicOrigin,
+      host: "internal.only",
+      "x-forwarded-host": "another.internal.only",
+      "sec-fetch-site": "same-origin",
+    }))).toBe(true);
+  });
+
   it("rejects a different origin even when forwarded headers are present", () => {
     expect(hasValidRequestOrigin(railwayUrl, headers({
       origin: "https://attacker.example",
