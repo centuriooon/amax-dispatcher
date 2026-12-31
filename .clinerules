@@ -1,0 +1,56 @@
+# AMAX Dispatcher — Project Rules for Cline
+
+## Read first
+- Read `README.md` before changing behavior: it documents architecture, scheduling rules, dispatcher semantics, refills, and Railway deployment.
+- Stack: Next.js 15 App Router + TypeScript (strict), Tailwind CSS v4, Prisma + PostgreSQL, Vitest, Node >= 22. Use npm (committed `package-lock.json`); avoid new dependencies unless needed.
+- Before finishing, run: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build`. After editing `prisma/schema.prisma`, run `npx prisma generate`.
+
+## Naming and wording
+- Keep code, comments, UI copy, and test fixtures generic: `Units`, `Target URL`, `Provider`, `Service`, `Batch`, `Campaign`.
+- Never mention third-party social media platforms in source. Provider brands, links, and API keys are data (entered in the UI, stored in `Provider`), not code.
+- Provider integrations follow the PerfectPanel `/api/v2` contract. Actions in use: `add`, `status`, `balance`, `refill`, `refill_status`. Never hardcode a provider URL or API key in source — always read `Provider.apiUrl` / `Provider.apiKey` from the database.
+
+## Schema, validation, DTOs (keep in sync)
+- Any field change touches, in the same edit: `prisma/schema.prisma`, `src/lib/validation.ts` (zod), `src/lib/serializers.ts` (DTOs), `src/lib/client-types.ts`, and the UI that reads it.
+- `npm start` runs `npx prisma db push` before `next start`, so schema changes apply on Railway deploy; locally use `npm run prisma:push`.
+- Numbers coming from forms are parsed with `z.coerce.number()`; booleans default to `false`; enums come from `@prisma/client`.
+
+## API route pattern
+- Every API handler must be wrapped in `protectedRoute` from `@/lib/api` (only `POST /api/auth/login` is public, enforced by `src/middleware.ts`).
+- Dynamic routes use `type Context = { params: Promise<{ id: string }> }` and `await context.params`.
+- Throw `ApiError(message, status)` for client-facing failures. Catch `ProviderError` per route and return `502` with its message (see `src/app/api/providers/[id]/balance/route.ts`).
+- `errorResponse` maps `ApiError`, `SchedulingError`, `ZodError`, and Prisma `P2002`.
+- Client components call the API only through `apiFetch` from `@/lib/client`.
+
+## Scheduling and dispatcher invariants (do not regress)
+- Batch #1 of a newly created campaign is scheduled for `now` (`src/lib/create-campaign.ts`), and the scheduler pins batch #1 to the schedule start (`src/lib/scheduler.ts`) — `tests/scheduler.test.ts` covers both curves with 100% jitter.
+- Worker tick order: poll outstanding orders first, then dispatch due pending batches. Ticks run every 30 s plus an initial tick ~1.5 s after boot (`src/worker/index.ts`, started from `src/instrumentation.ts` in the Node.js runtime only).
+- Log startup and tick heartbeats to stdout with the `[amax-dispatcher]` prefix (Railway reads them). `POST /api/dispatcher/tick` runs a tick on demand (Campaigns → "Run Dispatcher Now").
+- Dispatch holds a per-service+target PostgreSQL advisory lock inside the transaction. Acquire it with `$executeRaw` — `$queryRaw` cannot deserialize `pg_advisory_xact_lock`'s `void` column (this caused a production incident). `tests/dispatcher.test.ts` guards this.
+- `Service.maxConcurrentOrders` (default `1`) caps in-flight (`submitted` / `in_progress`) batches per service+target across campaigns. With `1`, the next batch waits for the previous order to be `Completed`.
+- `completedUnits` increments only when the provider reports `Completed`. Submission failures mark the batch `failed` and the campaign `error` — no blind retries (a timeout may still have created the order). Poll failures retry on later ticks.
+- Provider statuses normalize to `Completed | In progress | Pending | Partial | Canceled`; `Processing`, `in_progress`, and `in-progress` map to `In progress` (`src/lib/provider.ts`).
+- HTTP failures, API `{ "error": ... }` messages, and non-JSON responses must be stored in `ScheduledBatch.rawResponse` (including `httpStatus`) and summarized in `lastError`.
+
+## Provider adapter rules
+- All provider calls go through the form-encoded POST helper (`application/x-www-form-urlencoded`) in `src/lib/provider.ts`, sending `key` + `action` + action-specific fields (`service`, `link`, `quantity`, `comments`, `order`, `refill`).
+- Redact API keys everywhere (`redact`, `maskApiKey`); never log, return, or persist secrets.
+- `ProviderError` carries `rawResponse` (redacted) and `ambiguous` (true for network failures) — preserve both when adding new calls.
+- Refills: `createRefill(apiUrl, apiKey, externalOrderId)` sends `action=refill` (`order=...`, expects `{ refill }`); `checkRefillStatus(apiUrl, apiKey, refillId)` sends `action=refill_status` (`refill=...`). `POST /api/batches/[id]/refill` creates or refreshes and stores `externalRefillId` + `refillStatus`; only completed batches with an `externalOrderId` are eligible.
+
+## UI conventions
+- Dark Tailwind theme. Shared primitives live in `src/components/ui.tsx` (`PageHeader`, `StatusBadge`, `Toast`, `Spinner`, `ProgressBar`, `EmptyState`); formatting helpers in `src/lib/utils.ts` (`formatDateTime`, `formatNumber`, `getErrorMessage`).
+- Render batch/campaign statuses through `StatusBadge`; add new styles there when introducing a new state.
+- Client components start with `"use client"` and call the API only via `apiFetch`; follow the existing polling patterns.
+- Confirm destructive or unusual actions with `window.confirm` (cancel campaign, refill on a non-refill-enabled service).
+
+## Testing
+- Vitest tests in `tests/*.test.ts` (`npm test`), Node environment, `@` alias to `src`.
+- Provider tests stub global `fetch` and assert exact form-encoded bodies (`URLSearchParams`), error payloads, and redaction (`tests/provider.test.ts`).
+- Dispatcher tests mock `@/lib/prisma` and `@/lib/provider` (`vi.hoisted` + `vi.mock`) and assert tick results, `$executeRaw` lock usage, concurrency gating, and error paths (`tests/dispatcher.test.ts`).
+- Bug fixes must add a regression test that fails on the old behavior.
+
+## Deployment and git
+- Pushing to `main` triggers a Railway deploy (`npm run build`, then `npm start` = `npx prisma db push && next start`). Keep commits focused and descriptive.
+- Required env vars: `DATABASE_URL`, `APP_PASSWORD`, `SESSION_SECRET` (>= 32 chars). Never commit `.env` files or secrets.
+- Run one long-lived replica: the dispatcher runs in-process, not as serverless functions.
